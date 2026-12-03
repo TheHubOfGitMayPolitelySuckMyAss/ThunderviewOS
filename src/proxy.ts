@@ -2,6 +2,7 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { createClient as createAdminSupabaseClient } from "@supabase/supabase-js";
 import { findMemberByAnyEmail } from "@/lib/member-lookup";
+import { logSystemEvent } from "@/lib/system-events";
 
 export async function proxy(request: NextRequest) {
   let supabaseResponse = NextResponse.next({
@@ -100,6 +101,7 @@ export async function proxy(request: NextRequest) {
         process.env.SUPABASE_SERVICE_ROLE_KEY!
       );
       let hasAccess = false;
+      let lookupFailed = false;
       try {
         const result = await findMemberByAnyEmail<{ has_community_access: boolean }>(
           adminClient,
@@ -109,13 +111,42 @@ export async function proxy(request: NextRequest) {
         hasAccess = result?.member.has_community_access === true;
       } catch (err) {
         // Fail closed — deny portal access — but surface the error loudly.
+        lookupFailed = true;
         console.error("[proxy] portal access lookup failed, denying:", err);
       }
 
-      if (!hasAccess) {
+      if (!hasAccess && lookupFailed) {
+        // DB trouble, not a verdict on the person — don't sign them out.
         const url = request.nextUrl.clone();
         url.pathname = "/";
+        url.search = "";
         return NextResponse.redirect(url);
+      }
+
+      if (!hasAccess) {
+        // Signed in under an email that isn't on a current membership (an
+        // address removed from a member, or a kicked-out member). Bouncing to
+        // "/" used to trap them: /login sends signed-in users back to
+        // /portal, so every click looped home with no explanation (John
+        // Blakie, 2026-12-02). Sign this browser out and say why.
+        await supabase.auth.signOut({ scope: "local" });
+        await logSystemEvent({
+          event_type: "auth.non_member_signed_out",
+          summary: `Signed out ${email} — not on a current membership`,
+          metadata: {
+            email,
+            path: request.nextUrl.pathname,
+            user_agent: request.headers.get("user-agent"),
+          },
+        });
+        const url = request.nextUrl.clone();
+        url.pathname = "/login";
+        url.search = `?notice=not_member&email=${encodeURIComponent(email ?? "")}`;
+        const redirect = NextResponse.redirect(url);
+        // Carry the cleared auth cookies onto the redirect, or the browser
+        // keeps the dead session.
+        supabaseResponse.cookies.getAll().forEach((c) => redirect.cookies.set(c));
+        return redirect;
       }
     }
   }

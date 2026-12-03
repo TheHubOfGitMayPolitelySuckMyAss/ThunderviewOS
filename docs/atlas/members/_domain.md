@@ -17,6 +17,12 @@ matching all look up against EVERY address (`findMemberByAnyEmail`,
 application; hard bounce on primary auto-promotes the most recent active
 secondary (`swap_primary_email` RPC). Every address needs its own
 `auth.users` row (`ensureAuthUsersForMember`) or magic-link login fails.
+The inverse holds too: deleting an address removes its login
+(`removeAuthUserForEmail` → `delete_auth_user_by_email` RPC, refuses while
+the email is on any member), signing out every browser using it. Anyone
+still signed in under a non-member email who hits `/portal` is signed out by
+the proxy and sent to `/login?notice=not_member` with an explanation
+(`auth.non_member_signed_out`, System feed).
 
 Login: the emailed link opens a "Sign in" page (`/auth/sign-in`); the login
 only happens when the member presses the button (POST to `/auth/confirm`).
@@ -53,6 +59,12 @@ and swallowed — the save always completes).
   Supabase's own documented fix. Considered and rejected: widening the 60s
   failed-login suppression (only affects logging, never let anyone in) and a
   home-built reusable link (bigger rewrite for the same result).
+- **2026-12-03** — Deleted emails lose their login; signed-in non-members
+  are signed out with a message. John Blakie's old swiftforge.ai address was
+  removed from his record 2026-09-01 but stayed signed in on Safari; the
+  proxy bounced `/portal` to `/` and `/login` bounced him back to `/portal`,
+  so every click "did nothing" for three months. Deleting the login (not
+  just its sessions) because an address on no member has no reason to log in.
 
 ## Graveyard
 

@@ -19,6 +19,7 @@ export const SYSTEM_FEED_INCLUDED_TYPES = [
   "summary.generated",
   "member.excluded_from_dinner",
   "auth.login_stalled",
+  "auth.non_member_signed_out",
   "email.sender_name_missing",
 ];
 

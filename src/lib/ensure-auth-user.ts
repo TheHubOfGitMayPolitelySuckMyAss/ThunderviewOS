@@ -1,4 +1,5 @@
 import { createAdminClient } from "./supabase/admin";
+import { logSystemEvent } from "./system-events";
 
 /**
  * Ensure an auth.users row exists for the given email.
@@ -62,4 +63,47 @@ export async function ensureAuthUsersForMember(memberId: string): Promise<void> 
   for (const row of data ?? []) {
     await ensureAuthUser(row.email);
   }
+}
+
+/**
+ * Remove the login for an email that was just removed from a member, which
+ * also signs out every browser using it. The inverse of ensureAuthUser.
+ *
+ * Without this, a deleted address stays signed in indefinitely as a
+ * non-member: the proxy bounces every portal click to the login flow and
+ * the person can't get in with their current address in that browser
+ * (John Blakie, Safari, 2026-09-01 → 2026-12-03).
+ *
+ * The RPC refuses while the email is still on any member, so this can never
+ * lock out a current member. Failure is logged as error.caught, never silent.
+ */
+export async function removeAuthUserForEmail(
+  email: string,
+  memberId: string | null
+): Promise<void> {
+  const admin = createAdminClient("system-internal");
+  const normalized = email.toLowerCase();
+  const { data, error } = await admin.rpc("delete_auth_user_by_email", {
+    p_email: normalized,
+  });
+
+  if (error) {
+    console.error(`removeAuthUserForEmail failed for ${normalized}:`, error.message);
+    await logSystemEvent({
+      event_type: "error.caught",
+      subject_member_id: memberId,
+      summary: `Failed to remove login for deleted email ${normalized}`,
+      metadata: { source: "remove-auth-user", cause: error.message, email: normalized },
+    });
+    return;
+  }
+
+  await logSystemEvent({
+    event_type: "auth.login_removed",
+    subject_member_id: memberId,
+    summary: data
+      ? `Removed login for deleted email ${normalized}`
+      : `No login removed for ${normalized} (none existed, or the email is still on a member)`,
+    metadata: { email: normalized, auth_user_id: data ?? null },
+  });
 }

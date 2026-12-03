@@ -4,8 +4,9 @@ import { createAdminClientForCurrentActor } from "@/lib/supabase/admin-with-acto
 import { createClient } from "@/lib/supabase/server";
 import { formatName } from "@/lib/format";
 import { sendFulfillmentEmail } from "@/lib/email-send";
-import { ensureAuthUsersForMember } from "@/lib/ensure-auth-user";
+import { ensureAuthUsersForMember, removeAuthUserForEmail } from "@/lib/ensure-auth-user";
 import { findMemberByAnyEmail } from "@/lib/member-lookup";
+import { requireAdminOrTeam } from "@/lib/require-admin";
 
 export async function updateMemberField(
   memberId: string,
@@ -110,7 +111,19 @@ export async function addMemberEmail(
 export async function deleteMemberEmail(
   emailId: string
 ): Promise<{ success: boolean; error?: string }> {
+  // Server actions are POST-able by anyone with a session; this one now also
+  // removes logins, so gate it explicitly (the proxy only guards pages).
+  if (!(await requireAdminOrTeam())) return { success: false, error: "Not authorized" };
+
   const admin = await createAdminClientForCurrentActor();
+
+  const { data: row, error: readError } = await admin
+    .from("member_emails")
+    .select("email, member_id")
+    .eq("id", emailId)
+    .maybeSingle();
+  if (readError) return { success: false, error: readError.message };
+  if (!row) return { success: false, error: "Email not found" };
 
   const { error } = await admin
     .from("member_emails")
@@ -118,6 +131,10 @@ export async function deleteMemberEmail(
     .eq("id", emailId);
 
   if (error) return { success: false, error: error.message };
+
+  // A deleted address must stop being a login: remove it, which signs out
+  // every browser still using it. See removeAuthUserForEmail.
+  await removeAuthUserForEmail(row.email, row.member_id);
 
   return { success: true };
 }

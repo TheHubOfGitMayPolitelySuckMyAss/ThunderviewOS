@@ -7,7 +7,13 @@ import Field from "@/components/field";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 
-export default function LoginForm({ redirect }: { redirect?: string }) {
+export default function LoginForm({
+  redirect,
+  notMemberEmail,
+}: {
+  redirect?: string;
+  notMemberEmail?: string;
+}) {
   const [email, setEmail] = useState("");
   const [sent, setSent] = useState(false);
   const [error, setError] = useState("");
@@ -57,6 +63,13 @@ export default function LoginForm({ redirect }: { redirect?: string }) {
       <p className="text-[15px] text-fg2 leading-[1.5] mb-6">
         Sign in with your email
       </p>
+      {notMemberEmail !== undefined && (
+        <p className="text-[14px] text-ember-600 leading-[1.5] mb-5" role="alert">
+          {notMemberEmail
+            ? <>You were signed in as <strong>{notMemberEmail}</strong>, which isn&apos;t on a Thunderview membership. Log in with your current email.</>
+            : <>That email isn&apos;t on a Thunderview membership. Log in with your current email.</>}
+        </p>
+      )}
 
       {sent ? (
         <div className="rounded-md bg-[rgba(91,106,59,0.08)] border border-[rgba(91,106,59,0.2)] text-success px-4 py-3.5 text-[14px] leading-[1.5]">
