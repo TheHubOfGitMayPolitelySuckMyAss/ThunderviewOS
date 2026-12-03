@@ -1,7 +1,7 @@
 "use server";
 
 import { createAdminClient } from "@/lib/supabase/admin";
-import { sendNewApplicationNotification } from "@/lib/email-send";
+import { sendNewApplicationNotification, sendSpamBlockedReviewAlert } from "@/lib/email-send";
 import { verifyFormToken } from "@/lib/form-token";
 import { logSystemEvent } from "@/lib/system-events";
 
@@ -9,6 +9,10 @@ import { logSystemEvent } from "@/lib/system-events";
 // fires in under 3s, or is replayed more than 12h after issue, is a bot.
 const MIN_FILL_MS = 3_000;
 const MAX_AGE_MS = 12 * 60 * 60 * 1000;
+// A blocked submission that took at least this long, on a valid token, is
+// plausibly a person tripped by autofill — alert the admin instead of only
+// logging. Over-alerting on a patient bot is fine; silence on a human isn't.
+const HUMAN_FILL_MS = 30_000;
 
 export async function submitApplication(formData: {
   firstName: string;
@@ -31,12 +35,15 @@ export async function submitApplication(formData: {
 
   // Anti-spam gate. Drop bots SILENTLY — return the same `{ success: true }`
   // a real submit gets so the spammer is routed to the thanks page and can't
-  // tell they were filtered. No application row, no admin email.
-  // Each drop is logged to system_events for ad-hoc "is it working" queries
-  // (not surfaced in any activity feed — it's noise, not an operator alert).
+  // tell they were filtered. No application row.
+  // Every drop logs the FULL submission to system_events so a false positive
+  // is recoverable without asking the person to re-apply. A drop that looks
+  // human (valid token, took a human amount of time) also emails the admin —
+  // a real applicant was silently dropped by browser autofill on 2026-12-03
+  // and nobody knew.
+  const ageMs = verifyFormToken(formData.formToken);
   const spamReason = ((): string | null => {
     if (formData.honeypot && formData.honeypot.trim() !== "") return "honeypot";
-    const ageMs = verifyFormToken(formData.formToken);
     if (ageMs === null) return "bad_token";
     if (ageMs < MIN_FILL_MS) return "too_fast";
     if (ageMs > MAX_AGE_MS) return "stale_token";
@@ -44,12 +51,29 @@ export async function submitApplication(formData: {
   })();
 
   if (spamReason) {
+    const looksHuman =
+      ageMs !== null && ageMs >= HUMAN_FILL_MS && ageMs <= MAX_AGE_MS;
+    const { formToken: _t, ...submission } = formData;
+    void _t;
     await logSystemEvent({
       event_type: "application.spam_blocked",
       actor_label: "public-flow",
       summary: `Blocked spam application (${spamReason})`,
-      metadata: { reason: spamReason, email: normalizedEmail },
+      metadata: {
+        reason: spamReason,
+        email: normalizedEmail,
+        fill_ms: ageMs,
+        looks_human: looksHuman,
+        submission,
+      },
     });
+    if (looksHuman) {
+      await sendSpamBlockedReviewAlert({
+        reason: spamReason,
+        fillMs: ageMs,
+        submission: { ...submission, email: normalizedEmail },
+      });
+    }
     return { success: true };
   }
 

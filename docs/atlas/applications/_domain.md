@@ -10,8 +10,12 @@ status: live
 Public form at `/apply` (`src/app/apply/`). Before any insert, two silent
 gates drop bots: a hidden honeypot field and an HMAC-signed timing token
 (`MIN_FILL_MS=3s`, `MAX_AGE_MS=12h`, minted per render, `src/lib/form-token.ts`);
-drops return the normal success page so the bot can't tell
-(`application.spam_blocked` in system_events is the only trace). An email
+drops return the normal success page so the bot can't tell.
+Every drop logs `application.spam_blocked` with the FULL submission,
+`fill_ms` and `looks_human`; a drop on a valid token that took ≥30s
+(`HUMAN_FILL_MS`) also emails the admin the whole submission
+(`sendSpamBlockedReviewAlert`). The honeypot's name is deliberately
+meaningless (`tv_hp_k7q2`) and carries password-manager opt-out attributes. An email
 matching an active member short-circuits to `/apply/already-member` — no row,
 no notification. Kicked-out re-applications fall through and get a red pill
 in the admin queue.
@@ -39,6 +43,11 @@ Demographics live on applications only, never copied to members.
 - **2026-06-27** — Anti-spam gate: honeypot + signed timing token, dropped
   silently with a fake success. No CAPTCHA — zero friction for real
   applicants. (7eb7e50)
+- **2026-12-03** — A real applicant (alb@idealidx.com) was dropped twice by
+  the honeypot, almost certainly autofill filling a field named
+  `company_url_confirm`. Renamed to a nonsense name + autofill opt-outs; drops
+  now keep the full submission and alert the admin when they look human.
+  Over-alerting on a patient bot is accepted; silently losing a human is not.
 
 ## Graveyard
 

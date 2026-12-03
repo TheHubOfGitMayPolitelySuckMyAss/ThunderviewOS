@@ -110,14 +110,25 @@ export default function ApplicationForm({ formToken }: { formToken: string }) {
           overflow: "hidden",
         }}
       >
-        <label htmlFor="company_url_confirm">Leave this field blank</label>
+        {/* Name/id are deliberately meaningless. The old name
+            (company_url_confirm) looked like a company-website field, so
+            browser autofill / password managers filled it for a real
+            applicant and they were silently dropped (2026-12-03). The
+            data-* attributes opt out of 1Password, LastPass, Bitwarden and
+            Dashlane; Chrome ignores autocomplete="off" but has no field
+            meaning to match on a nonsense name. */}
+        <label htmlFor="tv_hp_k7q2">Leave this field blank</label>
         <input
           ref={honeypotRef}
           type="text"
-          id="company_url_confirm"
-          name="company_url_confirm"
+          id="tv_hp_k7q2"
+          name="tv_hp_k7q2"
           tabIndex={-1}
           autoComplete="off"
+          data-1p-ignore="true"
+          data-lpignore="true"
+          data-bwignore="true"
+          data-form-type="other"
           defaultValue=""
         />
       </div>

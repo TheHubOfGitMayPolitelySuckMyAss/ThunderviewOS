@@ -11,6 +11,7 @@ import { EMAIL_FROM, bodyToHtml } from "@/lib/email";
 import { formatDateFriendly } from "@/lib/format";
 import { logSystemEvent } from "@/lib/system-events";
 import { generateApplicationActionToken } from "@/lib/application-action-token";
+import { escapeHtml } from "@/lib/gmail/send";
 
 const resend = new Resend(process.env.RESEND_API_KEY!);
 
@@ -384,6 +385,73 @@ export async function sendAppliedDidntConvertEmail(
   } catch (err) {
     if (options?.throwOnError) throw err;
     console.error("[email] Failed to send applied-didnt-convert email:", err);
+  }
+}
+
+/**
+ * Alert the admin that the apply form's spam gate dropped a submission that
+ * looks like a real person (valid timing token, human fill time). Carries the
+ * full submission so the applicant can be added by hand without re-applying.
+ * Failure is logged as error.caught — never silent.
+ */
+export async function sendSpamBlockedReviewAlert(blocked: {
+  reason: string;
+  fillMs: number | null;
+  submission: Record<string, unknown>;
+}): Promise<void> {
+  const s = blocked.submission;
+  const name = `${s.firstName ?? ""} ${s.lastName ?? ""}`.trim() || "(no name)";
+  try {
+    const recipients = ["eric@marcoullier.com"];
+    const fillSec = blocked.fillMs === null ? "unknown" : `${Math.round(blocked.fillMs / 1000)}s`;
+    const lines = [
+      `The apply form's spam filter blocked a submission that may be a real person. They were shown the normal thank-you page and were NOT added to the applications queue.`,
+      ``,
+      `Why it was blocked: ${blocked.reason === "honeypot" ? "the hidden anti-bot field had text in it (often browser autofill)" : blocked.reason}`,
+      blocked.reason === "honeypot" ? `Hidden field contained: ${String(s.honeypot ?? "")}` : null,
+      `Time spent on the form: ${fillSec}`,
+      ``,
+      `Name: ${name}`,
+      `Email: ${s.email ?? ""}`,
+      `Company: ${s.companyName ?? ""}`,
+      `Website: ${s.companyWebsite ?? ""}`,
+      `LinkedIn: ${s.linkedinProfile ?? ""}`,
+      `Type: ${s.attendeeStagetype ?? ""}`,
+      s.iAmCeo ? `I am my startup's CEO: ${s.iAmCeo}` : null,
+      s.isNotServices ? `Not a services business: ${s.isNotServices}` : null,
+      `Gender: ${s.gender ?? ""}`,
+      `Race: ${s.race ?? ""}`,
+      `Orientation: ${s.orientation ?? ""}`,
+      ``,
+      `If this is a real applicant, ask them to apply again or add them by hand.`,
+    ]
+      .filter((l) => l !== null)
+      .join("\n");
+
+    await resend.emails.send({
+      from: EMAIL_FROM,
+      to: recipients,
+      subject: `Possible real applicant blocked as spam: ${name}`,
+      // Every value here is attacker-controlled (bots hit this path) — escape
+      // so submitted text can't inject links or markup into the admin's inbox.
+      html: bodyToHtml(escapeHtml(lines)),
+    });
+    await logSystemEvent({
+      event_type: "email.transactional_sent",
+      summary: `Sent spam-blocked review alert for ${name}`,
+      metadata: { template: "admin-spam-blocked-review", recipient: recipients[0], email: s.email },
+    });
+  } catch (err) {
+    console.error("[email] Failed to send spam-blocked review alert:", err);
+    await logSystemEvent({
+      event_type: "error.caught",
+      summary: `Failed to send spam-blocked review alert for ${name}`,
+      metadata: {
+        source: "apply-spam-alert",
+        cause: err instanceof Error ? err.message : String(err),
+        email: s.email,
+      },
+    });
   }
 }
 
