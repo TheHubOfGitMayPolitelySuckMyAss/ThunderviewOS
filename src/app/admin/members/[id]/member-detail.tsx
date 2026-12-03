@@ -975,6 +975,8 @@ function EmailModal({
   const [newEmail, setNewEmail] = useState("");
   const [emailCheck, setEmailCheck] = useState<EmailCheckResult | null>(null);
   const [emailChecking, setEmailChecking] = useState(false);
+  const [emailCheckFailed, setEmailCheckFailed] = useState(false);
+  const checkSeq = useRef(0);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const validateEmail = useCallback(
@@ -983,11 +985,24 @@ function EmailModal({
         setEmailCheck(null);
         return;
       }
+      // Latest-check-wins + surfaced failure; see add-member-modal.tsx.
+      const seq = ++checkSeq.current;
       setEmailChecking(true);
-      checkEmailForMember(val, member.id).then((result) => {
-        setEmailCheck(result);
-        setEmailChecking(false);
-      });
+      setEmailCheckFailed(false);
+      checkEmailForMember(val, member.id)
+        .then((result) => {
+          if (seq !== checkSeq.current) return;
+          setEmailCheck(result);
+        })
+        .catch((err) => {
+          if (seq !== checkSeq.current) return;
+          console.error("[member-emails] email check failed:", err);
+          setEmailCheck(null);
+          setEmailCheckFailed(true);
+        })
+        .finally(() => {
+          if (seq === checkSeq.current) setEmailChecking(false);
+        });
     },
     [member.id]
   );
@@ -1141,6 +1156,11 @@ function EmailModal({
           </div>
           {emailChecking && (
             <p className="mt-1 text-xs text-fg4">Checking...</p>
+          )}
+          {emailCheckFailed && (
+            <p className="mt-1 text-xs text-ember-600">
+              Couldn&apos;t check this email. Reload the page and try again.
+            </p>
           )}
           {emailCheck?.existingMember && (
             <p className="mt-1 text-xs text-ember-600">

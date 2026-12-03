@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition, useEffect, useCallback } from "react";
+import { useState, useTransition, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
 import { X } from "lucide-react";
 import { formatDate, formatName, formatStageType } from "@/lib/format";
@@ -57,6 +57,8 @@ export default function AddMemberModal({
 
   const [emailCheck, setEmailCheck] = useState<EmailCheckResult | null>(null);
   const [emailChecking, setEmailChecking] = useState(false);
+  const [emailCheckFailed, setEmailCheckFailed] = useState(false);
+  const checkSeq = useRef(0);
   const [error, setError] = useState("");
   const [isPending, startTransition] = useTransition();
 
@@ -65,11 +67,27 @@ export default function AddMemberModal({
       setEmailCheck(null);
       return;
     }
+    // Only the latest check may update the UI (debounced checks can resolve
+    // out of order). A failed check — most often this tab predating a deploy,
+    // so the server no longer recognizes its request — must surface, not
+    // leave "Checking..." spinning forever (2026-12-03).
+    const seq = ++checkSeq.current;
     setEmailChecking(true);
-    checkEmail(val).then((result) => {
-      setEmailCheck(result);
-      setEmailChecking(false);
-    });
+    setEmailCheckFailed(false);
+    checkEmail(val)
+      .then((result) => {
+        if (seq !== checkSeq.current) return;
+        setEmailCheck(result);
+      })
+      .catch((err) => {
+        if (seq !== checkSeq.current) return;
+        console.error("[add-member] email check failed:", err);
+        setEmailCheck(null);
+        setEmailCheckFailed(true);
+      })
+      .finally(() => {
+        if (seq === checkSeq.current) setEmailChecking(false);
+      });
   }, []);
 
   useEffect(() => {
@@ -122,6 +140,11 @@ export default function AddMemberModal({
           <Field label="Email" required>
             <Input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} error={!!emailCheck?.existingMember} />
             {emailChecking && <FieldHelp className="!mt-0">Checking...</FieldHelp>}
+            {emailCheckFailed && (
+              <FieldHelp error className="!mt-0">
+                Couldn&apos;t check this email. Reload the page and try again.
+              </FieldHelp>
+            )}
             {emailCheck?.existingMember && (
               <FieldHelp error className="!mt-0">
                 This email belongs to an existing member:{" "}
